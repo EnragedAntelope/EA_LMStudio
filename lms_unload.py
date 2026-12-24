@@ -4,36 +4,41 @@ Kept free of the ``lmstudio`` SDK (every entry point takes a duck-typed client
 or handle) so it stays unit-testable, in line with the rest of the non-node
 modules.
 
-Two things make this more involved than calling ``handle.unload()``:
+Three things make this more involved than calling ``handle.unload()``:
 
 * A loaded model answers to two different names. The *instance identifier* is
   what it was served with (``lms load --identifier prompt-gen``); the *model
-  key* is the repo path (``publisher/repo``). Which one a node's ``model``
-  widget holds depends on how the user loaded it, and the attribute layout
-  differs across SDK versions, so both are read defensively.
+  key* is the repo path (``publisher/repo``). SDK handles carry only the
+  identifier; the key costs a ``get_info()`` call.
 * LM Studio frees VRAM asynchronously. Returning as soon as the unload is
   *requested* means the next ComfyUI node sizes its allocations against memory
   that has not been released yet - which is the whole reason the node offers to
   unload in the first place.
+* LM Studio resolves the requested name against model keys too, oldest instance
+  first. With another instance of the same model loaded earlier, a request for
+  ours frees that one instead, so the request has to be repeated.
 """
 import time
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
-__all__ = ["model_ids", "list_loaded_llms", "unload_llm_instances"]
+__all__ = ["alias_model_key", "list_loaded_llms", "unload_llm_instances"]
 
 
-def model_ids(handle) -> Tuple[Optional[str], Optional[str]]:
-    """Best-effort ``(instance identifier, model key)`` for a loaded handle."""
-    ident = getattr(handle, "identifier", None)
-    key = getattr(handle, "model_key", None) or getattr(handle, "path", None)
-    info = getattr(handle, "info", None)
-    if info is not None:
-        ident = ident or getattr(info, "identifier", None)
-        key = key or getattr(info, "model_key", None) or getattr(info, "path", None)
-    return (
-        ident if isinstance(ident, str) else None,
-        key if isinstance(key, str) else None,
-    )
+def alias_model_key(handle) -> Optional[str]:
+    """Model key of a handle served under an alias, or None if it is not one.
+
+    An alias (``lms load --identifier``, or LM Studio's own ``name:2``) stops
+    resolving once unloaded. A key, a ``key@quant`` variant and a repo path all
+    JIT-load again, so they return None. Never raises: this only feeds a hint.
+    """
+    try:
+        info = handle.get_info()
+        name = handle.identifier.split("@")[0].lower()
+        if name == info.model_key.split("@")[0].lower() or name in info.path.lower():
+            return None
+        return info.model_key
+    except Exception:
+        return None
 
 
 def list_loaded_llms(client) -> List:
@@ -52,7 +57,7 @@ def unload_llm_instances(
     timeout: float = 20.0,
     poll_interval: float = 0.25,
 ) -> None:
-    """Unload the named models and wait until LM Studio reports them gone.
+    """Unload the named instances and wait until LM Studio reports them gone.
 
     Matching is done against *already loaded* instances rather than by calling
     ``client.llm.model(id)``, which would JIT-load a model just to unload it.
@@ -64,47 +69,57 @@ def unload_llm_instances(
     if not targets:
         return
 
-    def _still_loaded():
-        found = []
-        for handle in list_loaded_llms(client):
-            ident, key = model_ids(handle)
-            if (ident and ident in targets) or (key and key in targets):
-                found.append((handle, ident or key))
-        return found
+    def _request(handle):
+        try:
+            handle.unload()
+            lines.append(f"[INFO] Unload requested: {handle.identifier}")
+        except Exception as e:
+            lines.append(f"[WARNING] Failed to unload {handle.identifier}: {e}")
 
     try:
-        matched = _still_loaded()
+        loaded = list_loaded_llms(client)
     except Exception as e:
         lines.append(f"[WARNING] Could not enumerate loaded models: {e}")
         return
 
+    matched = [h for h in loaded if h.identifier in targets]
     if not matched:
         lines.append(
             f"[INFO] Nothing to unload; no loaded instance matched {sorted(targets)}"
         )
         return
 
-    for handle, label in matched:
-        try:
-            handle.unload()
-            lines.append(f"[INFO] Unload requested: {label}")
-        except Exception as e:
-            lines.append(f"[WARNING] Failed to unload {label}: {e}")
+    others = {h.identifier for h in loaded} - targets
+    for handle in matched:
+        _request(handle)
 
     deadline = time.monotonic() + timeout
     while True:
         try:
-            remaining = [label for _, label in _still_loaded()]
+            loaded = list_loaded_llms(client)
         except Exception as e:
             lines.append(f"[WARNING] Could not verify unload: {e}")
             return
+        remaining = [h for h in loaded if h.identifier in targets]
         if not remaining:
             lines.append("[INFO] LM Studio confirmed all requested models unloaded")
             return
         if time.monotonic() >= deadline:
             lines.append(
-                f"[WARNING] Still loaded after {timeout:.0f}s: {remaining} - "
+                f"[WARNING] Still loaded after {timeout:.0f}s: "
+                f"{[h.identifier for h in remaining]} - "
                 "VRAM may not be free yet for the next node"
             )
             return
+        # Repeat only when a bystander vanished: that is the wrong-instance case.
+        # A plain slow unload must not be asked for twice.
+        vanished = others - {h.identifier for h in loaded}
+        if vanished:
+            others -= vanished
+            lines.append(
+                f"[WARNING] LM Studio unloaded {sorted(vanished)} instead (another "
+                "instance of the same model, loaded earlier) - asking again"
+            )
+            for handle in remaining:
+                _request(handle)
         time.sleep(poll_interval)

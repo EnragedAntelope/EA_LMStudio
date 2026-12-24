@@ -118,6 +118,14 @@ def test_unsafe_identifier_is_reported_not_just_dropped(monkeypatch):
     assert rejected == ["gemma4-31b-balanced-mtp@?"]
 
 
+def test_auth_failure_names_the_token_setting(monkeypatch):
+    response = model_fetcher.requests.Response()
+    response.status_code = 401
+    monkeypatch.setattr(model_fetcher._session, "get", lambda *a, **kw: response)
+    _, error, _ = fetch_models_from_server("http://x", 1.0, [])
+    assert "401" in error and "api_token" in error
+
+
 def test_missing_data_field_is_an_error(monkeypatch):
     monkeypatch.setattr(
         model_fetcher._session,

@@ -119,6 +119,15 @@ def test_finalize_checks_json_after_native_reasoning_split():
     assert not any("did not parse" in line for line in lines)
 
 
+def test_finalize_treats_any_stop_but_eos_as_cut_off_mid_thought():
+    """A finished model may answer in the reasoning channel; a cut-off one did not."""
+    for stop_reason, expected in (("maxPredictedTokensReached", ""), ("eosFound", "thinking")):
+        response = _response("thinking")
+        response.stats = SimpleNamespace(stop_reason=stop_reason)
+        final, reasoning = _run_finalize(response, "thinking", native_reasoning="thinking")
+        assert (final, reasoning) == (expected, "thinking")
+
+
 def test_finalize_degrades_to_raw_text_when_post_processing_raises():
     """A crash AFTER generation must not discard what the model produced."""
 

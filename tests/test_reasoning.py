@@ -116,6 +116,12 @@ def test_custom_tags_no_open_tag():
     assert reasoning == ""
 
 
+def test_custom_tags_prefilled_open_tag():
+    """Templates that prefill the opening tag leave only the closing one."""
+    assert extract_reasoning_custom("r</x>ans", "<x>", "</x>") == ("ans", "r")
+    assert extract_reasoning_custom("plain", "<x>", "") == ("plain", "")
+
+
 def test_custom_tags_no_close_tag_takes_rest():
     resp, reasoning = extract_reasoning_custom("<x>rest of text", "<x>", "</x>")
     assert resp == ""

@@ -40,6 +40,15 @@ def test_excluded_dedupes():
     assert result == ["embedding"]
 
 
+def test_excluded_blank_pattern_does_not_hide_every_model():
+    assert _cm().get_excluded_patterns({"excluded_model_patterns": ["", " "]}) == ["embedding"]
+
+
+def test_https_host_warns_that_traffic_is_unencrypted(caplog):
+    assert _cm().get_server_url({"server_host": "https://h:8443"}) == "http://h:8443"
+    assert "UNENCRYPTED" in caplog.text
+
+
 def test_excluded_bad_type_falls_back_to_defaults():
     result = _cm().get_excluded_patterns({"excluded_model_patterns": "not-a-list"})
     assert result == ["embedding"]

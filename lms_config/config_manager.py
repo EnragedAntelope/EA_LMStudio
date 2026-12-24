@@ -144,6 +144,12 @@ class ConfigManager:
         if config is None:
             config = self.get_config()
         host, port = self._resolve_host_port(config)
+        if str(config.get("server_host") or "").strip().lower().startswith("https://"):
+            logger.warning(
+                "server_host in user_config.json starts with https://, but the lmstudio "
+                "SDK only speaks plain HTTP. Connecting UNENCRYPTED - the API token and "
+                "prompts are readable on the network. Use a VPN or SSH tunnel instead."
+            )
         return f"http://{host}:{port}"
 
     def get_server_address(self, config: Optional[Dict[str, Any]] = None) -> str:
@@ -218,7 +224,8 @@ class ConfigManager:
         # Merge user patterns (type guard + dedup)
         if isinstance(val, list):
             for p in val:
-                if isinstance(p, str) and p not in result:
+                # A blank pattern is a substring of every id: it would hide all models.
+                if isinstance(p, str) and p.strip() and p not in result:
                     result.append(p)
         elif val is not None:
             logger.warning(

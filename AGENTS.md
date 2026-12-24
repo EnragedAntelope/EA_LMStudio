@@ -8,15 +8,14 @@ inside the node.
 
 ## Current state
 
-_Last verified: 2026-11-24_
+_Last verified: 2026-12-24_
 
-- **Status:** main is v2.4.3 (audit: images upload from memory, never
-  written to %TEMP%; a failed refresh is reported once, not also as a
-  startup failure; unload wait uses a monotonic clock. 2.4.1 carried
-  the audit fixes: a bad `user_config.json` no longer hides the node,
-  unclosed `<think>` goes to reasoning, cancel works during prompt
-  processing; `lmstudio>=1.5.0,<2`). Published to the Comfy Registry from
-  `main` on every `pyproject.toml` version change.
+- **Status:** main is v2.4.4 (audit: unload repeats when LM Studio frees another
+  instance of the same model; the serving-identifier hint fires on real SDK
+  handles; model refresh reaches nodes inside subgraphs; output cut off
+  mid-thought gives an empty response on the native reasoning path too;
+  `https://` hosts warn that traffic is unencrypted). Published to the Comfy
+  Registry from `main` on every `pyproject.toml` version change.
 - **Works:** model discovery + refresh (background-thread startup fetch, a
   live refresh API route with a same-origin guard, and a GET status route
   the frontend uses to warn when LM Studio was unreachable at startup),
@@ -47,7 +46,8 @@ _Last verified: 2026-11-24_
   the suite covers `_prepare_images` (in-memory JPEG bytes uploaded)
   but stops at the SDK boundary.
 - **Recheck when a new `lmstudio` SDK ships** (`pip index versions lmstudio`;
-  last checked 2026-11-24, newest 1.5.0). The dependency is capped `<2`: a
+  last checked 2026-12-24, newest 1.5.0,
+  prerelease 1.6.0b1). The dependency is capped `<2`: a
   2.x release needs a live run before the cap moves, because the node relies
   on stream cancel, `reasoning_type` fragments and the progress callback.
   Also check: (1) a reasoning on/off key in
@@ -188,6 +188,17 @@ only safe way to find the model: it is loaded under both a serving identifier
 either through `client.llm.model(id)` would JIT-load a model purely in order to
 unload it. Note that an identifier stops resolving once unloaded, so a workflow
 pinned to one cannot JIT-load on its next run — the node warns about this.
+
+**An SDK handle has only `.identifier`, and names are ambiguous.** Measured
+2026-12-24 with SDK 1.5.0: there is no `model_key`, `path` or `info` attribute,
+only `get_info()`. Up to 2.4.3 the code read those attributes and its test fakes
+supplied them, so the suite was green while the feature never worked. Keep the
+fakes shaped like the real handle. LM Studio also matches a name against model
+keys, oldest instance first: with `prompt-gen` (alias) and `qwen3-4b` both
+loaded from one model, unloading `qwen3-4b` frees `prompt-gen`. REST
+`/api/v1/models/unload` does the same and instance references are refused, so
+there is no exact unload; `unload_llm_instances` asks again when it sees a
+bystander vanish. `get_info()` by key describes the oldest instance too.
 
 **The startup model fetch is a daemon thread, so `INPUT_TYPES` races it.**
 `/object_info` is what fills both model dropdowns, and it is served whenever the

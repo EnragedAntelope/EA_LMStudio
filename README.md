@@ -68,7 +68,7 @@ Ready-made workflows live in [`example_workflows/`](example_workflows) — drag 
 - **Speculative decoding not helping?** The troubleshooting output reports the draft-token acceptance rate. Below ~30% the draft model is usually costing more than it saves.
 - **Draft / MTP set up in LM Studio:** leave the node's draft model off and LM Studio uses the model's own draft or MTP setting. Picking a draft in the node overrides it for that run.
 - **Turning a prompt enhancer off:** untick `enabled` and the node skips LM Studio and outputs `prompt` unchanged as `response` (instant, nothing loaded). Muting the node breaks the link instead, and because this is an output node ComfyUI runs it even when nothing downstream needs it. Bypass (Ctrl+B) also passes `prompt` through when `prompt` is a connected input and `response` feeds a text input such as CLIP Text Encode; a "show anything" preview node instead gets nothing, so prefer `enabled`.
-- **Wiring `prompt` from another node** (prompt-enhancer chains): right-click the widget and choose **Convert Widget to Input** - ComfyUI turns any widget into a connectable socket, no special node support needed.
+- **Wiring `prompt` from another node** (prompt-enhancer chains): drag the other node's output onto the `prompt` widget - every widget is also an input socket. (Older ComfyUI frontends need right-click, **Convert Widget to Input** first.)
 - **Generation ended early / timed out?** If LM Studio sends no data for ~60s the SDK aborts with a timeout. Usually the model is still loading or the server is busy - retry. Partial output received before the failure is returned rather than thrown away.
 
 ## Custom Server
@@ -93,7 +93,7 @@ LM Studio 0.4.0+ can require an API token. Because workflows are shared as plain
 
 or export the `LM_API_TOKEN` environment variable (the `lmstudio` package's own convention; a value in `user_config.json` wins). Model discovery always honours it. Generation needs `lmstudio >= 1.6`, which is still a prerelease — a plain `pip install lmstudio` gets 1.5.0, where the SDK cannot send a token at all, and the node logs a clear warning once instead of failing every run. Install `lmstudio>=1.6.0b1` explicitly if you need authenticated generation.
 
-> **Note on transport:** LM Studio's server speaks plain HTTP - it has no built-in TLS (as of 0.4.x). For tokens over any network that is not localhost-only, front LM Studio with a TLS reverse proxy (Caddy/nginx) and point `server_host` at it.
+> **Note on transport:** LM Studio's server speaks plain HTTP - it has no built-in TLS (as of 0.4.x). For tokens over any network that is not localhost-only, use a VPN (WireGuard, Tailscale) or an SSH tunnel and point `server_host` at that. An `https://` address does not help: the `lmstudio` SDK only speaks plain HTTP, so the node connects unencrypted and logs a warning.
 
 ## Model Exclusion Patterns
 
