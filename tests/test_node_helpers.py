@@ -134,6 +134,17 @@ def test_native_reasoning_falls_back_when_no_plain_fragments():
     assert reasoning == "thinking"
 
 
+def test_native_reasoning_cut_off_mid_thought_gives_an_empty_response():
+    """Raw thinking must not reach the next node as if it were the answer."""
+    log = []
+    answer, reasoning = EALMStudio._split_reasoning(
+        "still thinking", "still thinking", "", "Auto-detect (recommended)",
+        "<think>", "</think>", log, truncated=True,
+    )
+    assert (answer, reasoning) == ("", "still thinking")
+    assert any("still thinking, so the response is empty" in line for line in log)
+
+
 def test_regex_used_when_lmstudio_did_not_tag():
     answer, reasoning = EALMStudio._split_reasoning(
         "<think>hmm</think>Final answer.", "", "", "Auto-detect (recommended)",

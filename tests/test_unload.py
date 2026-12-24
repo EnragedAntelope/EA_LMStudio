@@ -4,36 +4,30 @@ The module is deliberately free of the ``lmstudio`` SDK: every function takes a
 duck-typed client/handle, so these tests drive it with plain fakes rather than a
 running LM Studio.
 """
+from types import SimpleNamespace
+
 import pytest
 
-from lms_unload import list_loaded_llms, model_ids, unload_llm_instances
+from lms_unload import alias_model_key, list_loaded_llms, unload_llm_instances
 
 
 class _Handle:
-    """Stand-in for a loaded-model handle returned by ``client.llm.list_loaded``."""
+    """A loaded-model handle shaped like SDK 1.5.0's: it carries ``identifier``
+    only, and the model key is reachable solely through ``get_info()``."""
 
-    def __init__(self, identifier=None, model_key=None, path=None, info=None, fail=False):
-        if identifier is not None:
-            self.identifier = identifier
-        if model_key is not None:
-            self.model_key = model_key
-        if path is not None:
-            self.path = path
-        if info is not None:
-            self.info = info
+    def __init__(self, identifier, model_key="pub/repo", path="pub/repo/file.gguf", fail=False):
+        self.identifier = identifier
+        self._info = SimpleNamespace(model_key=model_key, path=path)
         self._fail = fail
         self.unload_calls = 0
+
+    def get_info(self):
+        return self._info
 
     def unload(self):
         self.unload_calls += 1
         if self._fail:
             raise RuntimeError("boom")
-
-
-class _Info:
-    def __init__(self, **fields):
-        for key, value in fields.items():
-            setattr(self, key, value)
 
 
 class _LLM:
@@ -59,24 +53,28 @@ class _Client:
         self.llm = llm
 
 
-# --- model_ids ------------------------------------------------------------
+# --- alias_model_key ------------------------------------------------------
 
-def test_model_ids_reads_both_names_off_the_handle():
-    assert model_ids(_Handle(identifier="prompt-gen", model_key="pub/repo")) == (
-        "prompt-gen",
-        "pub/repo",
-    )
+@pytest.mark.parametrize("identifier", ["prompt-gen", "qwen3-4b:2"])
+def test_an_alias_reports_the_model_key(identifier):
+    assert alias_model_key(_Handle(identifier, "qwen3-4b", "org/Qwen3-4B-GGUF/f.gguf")) == "qwen3-4b"
 
 
-def test_model_ids_falls_back_to_path_then_to_info():
-    assert model_ids(_Handle(path="pub/repo"))[1] == "pub/repo"
-    handle = _Handle(info=_Info(identifier="from-info", model_key="pub/repo"))
-    assert model_ids(handle) == ("from-info", "pub/repo")
+@pytest.mark.parametrize(
+    ("identifier", "key"),
+    [
+        ("qwen3-4b", "qwen3-4b"),
+        ("qwen3-4b@q4_k_m", "qwen3-4b"),
+        ("gemma-31b@q4_k_m", "gemma-31b@q4_k_m"),
+        ("org/qwen3-4b-gguf", "qwen3-4b"),
+    ],
+)
+def test_a_name_that_loads_again_is_not_an_alias(identifier, key):
+    assert alias_model_key(_Handle(identifier, key, "org/Qwen3-4B-GGUF/f.gguf")) is None
 
 
-def test_model_ids_ignores_non_string_attributes():
-    """SDK builds differ; a stray object here must not become a match target."""
-    assert model_ids(_Handle(identifier=object(), model_key=object())) == (None, None)
+def test_alias_lookup_never_raises():
+    assert alias_model_key(object()) is None
 
 
 # --- list_loaded_llms -----------------------------------------------------
@@ -116,13 +114,29 @@ def test_a_loaded_instance_is_unloaded_without_being_reloaded_first():
     assert any("Unload requested: prompt-gen" in line for line in lines)
 
 
-def test_a_target_naming_the_model_key_matches_the_loaded_instance():
-    handle = _Handle(identifier="prompt-gen", model_key="pub/repo")
-    llm = _LLM([[handle], []])
+def test_the_wrong_instance_being_freed_triggers_a_second_request():
+    """LM Studio resolves a name to the oldest instance of that model, so with an
+    earlier alias loaded the first request frees the alias (seen on 0.4.x)."""
+    alias, ours = _Handle("prompt-gen"), _Handle("pub/repo")
+    lines = []
 
-    unload_llm_instances(_Client(llm), ["pub/repo"], [], poll_interval=0)
+    unload_llm_instances(
+        _Client(_LLM([[alias, ours], [ours], []])), ["pub/repo"], lines, poll_interval=0
+    )
 
-    assert handle.unload_calls == 1
+    assert ours.unload_calls == 2
+    assert alias.unload_calls == 0
+    assert any("unloaded ['prompt-gen'] instead" in line for line in lines)
+    assert any("confirmed" in line for line in lines)
+
+
+def test_a_slow_unload_is_not_requested_twice():
+    bystander, ours = _Handle("other"), _Handle("pub/repo")
+    states = [[bystander, ours], [bystander, ours], [bystander, ours], [bystander]]
+
+    unload_llm_instances(_Client(_LLM(states)), ["pub/repo"], [], poll_interval=0)
+
+    assert ours.unload_calls == 1
 
 
 def test_an_unmatched_target_says_so_instead_of_claiming_an_unload():

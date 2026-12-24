@@ -184,6 +184,8 @@ def fetch_models_from_server(
         logger.warning(f"EA_LMStudio: {error}")
     except requests.exceptions.HTTPError as e:
         error = f"LM Studio returned HTTP error: {e.response.status_code}"
+        if e.response.status_code in (401, 403):
+            error += " - set api_token in lms_config/user_config.json (or LM_API_TOKEN)"
         logger.warning(f"EA_LMStudio: {error}")
     except (requests.exceptions.JSONDecodeError, ValueError):
         # requests.exceptions.JSONDecodeError exists only on requests >= 2.27
@@ -284,11 +286,10 @@ def initialize_model_cache(
         timeout: Request timeout in seconds
         headers: Optional request headers (e.g. Authorization for token auth).
     """
-    success, message = refresh_model_cache(
+    success, _ = refresh_model_cache(
         server_url, timeout, excluded_patterns=excluded_patterns, headers=headers
     )
-    if not success:
-        logger.warning(f"EA_LMStudio startup: {message}")
+    if not success:  # the fetch already logged the reason
         logger.warning("EA_LMStudio: Models will need to be entered manually or refreshed later")
 
 

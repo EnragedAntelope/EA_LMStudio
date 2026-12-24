@@ -55,7 +55,7 @@ from .lms_params import (
     strip_json_code_fence,
 )
 from .lms_image import convert_image_to_pil
-from .lms_unload import model_ids, unload_llm_instances
+from .lms_unload import alias_model_key, unload_llm_instances
 
 # Setup logging
 logger = logging.getLogger("EA_LMStudio")
@@ -676,6 +676,7 @@ class EALMStudio:
                 custom_open_tag,
                 custom_close_tag,
                 troubleshooting_lines,
+                truncated=getattr(response.stats, "stop_reason", None) != "eosFound",
             )
 
             if structured:
@@ -924,7 +925,7 @@ class EALMStudio:
         # result can only be built once the client is closed.
         result: Optional[Tuple[str, str]] = None
         loaded_identifier: Optional[str] = None
-        loaded_key: Optional[str] = None
+        alias_key: Optional[str] = None
         try:
             troubleshooting_lines.append("[INFO] Connecting to LM Studio...")
 
@@ -939,10 +940,9 @@ class EALMStudio:
                     model = client.llm.model(model_identifier)
                     troubleshooting_lines.append(f"[INFO] Model loaded: {model_identifier}")
 
-                    # Record both names now: once unloaded the handle no longer
-                    # resolves, and the matcher needs whichever name LM Studio
-                    # reports for this instance.
-                    loaded_identifier, loaded_key = model_ids(model)
+                    # Ask now: once unloaded the handle no longer resolves.
+                    loaded_identifier = model.identifier
+                    alias_key = alias_model_key(model) if unload_llm else None
 
                     # Build chat
                     chat = lms.Chat(system_message)
@@ -1041,6 +1041,7 @@ class EALMStudio:
                             custom_open_tag,
                             custom_close_tag,
                             troubleshooting_lines,
+                            truncated=True,
                         )
                         result = (final_response, reasoning)
                     else:
@@ -1075,14 +1076,14 @@ class EALMStudio:
                     if unload_llm:
                         unload_llm_instances(
                             client,
-                            [model_identifier, draft_model, loaded_identifier, loaded_key],
+                            [model_identifier, draft_model, loaded_identifier],
                             troubleshooting_lines,
                         )
-                        if loaded_key and loaded_identifier and loaded_key != loaded_identifier:
+                        if alias_key:
                             troubleshooting_lines.append(
                                 f"[HINT] '{loaded_identifier}' was a serving identifier, not a "
                                 f"model key. Once unloaded it no longer resolves - set this "
-                                f"node's model to '{loaded_key}' so the next run can JIT-load it"
+                                f"node's model to '{alias_key}' so the next run can JIT-load it"
                             )
 
             if result is None:  # defensive; the try body always sets it
@@ -1181,6 +1182,7 @@ class EALMStudio:
         custom_open_tag: str,
         custom_close_tag: str,
         troubleshooting_lines: List[str],
+        truncated: bool = False,
     ) -> Tuple[str, str]:
         """Separate thinking from the final answer.
 
@@ -1193,14 +1195,22 @@ class EALMStudio:
             troubleshooting_lines.append(
                 "[INFO] Reasoning separated by LM Studio's own parser (reasoning_type fragments)"
             )
-            # plain_content is the same text minus the reasoning; prefer it, but
-            # fall back to the full content if the backend sent no plain fragments.
+            # plain_content is the same text minus the reasoning; prefer it. Cut
+            # off mid-thought there is no answer, and handing raw thinking to the
+            # next node as one is wrong (the tag path returns "" here too). A model
+            # that finished may have put its answer in the reasoning channel, so
+            # only then fall back to the full content.
             answer = plain_content.strip()
-            if not answer:
+            if not answer and truncated:
+                troubleshooting_lines.append(
+                    "[WARNING] Generation stopped while the model was still thinking, so the "
+                    "response is empty. If the stop reason is max tokens, raise max_tokens."
+                )
+            elif not answer:
                 answer = response_text.strip()
                 troubleshooting_lines.append(
                     "[WARNING] The model produced reasoning but no answer, so the response "
-                    "repeats the reasoning. If the stop reason is max tokens, raise max_tokens."
+                    "repeats the reasoning."
                 )
             return answer, native_reasoning.strip()
 

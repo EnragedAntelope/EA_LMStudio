@@ -5,6 +5,7 @@ the node, which is the only way to pin down *when* the unload happens - the
 point of the change is that it survives a failed generation.
 """
 import importlib
+from types import SimpleNamespace
 
 import pytest
 
@@ -63,9 +64,13 @@ class _ModelHandle:
 
     def __init__(self, identifier, model_key, fail=None):
         self.identifier = identifier
-        self.model_key = model_key
+        self._model_key = model_key
         self._fail = fail
         self.direct_unload_calls = 0
+
+    def get_info(self):
+        # The real SDK handle has no model_key attribute, only this call.
+        return SimpleNamespace(model_key=self._model_key, path=self._model_key)
 
     def respond_stream(self, chat, config=None, **_):
         if self._fail is not None:
@@ -82,7 +87,7 @@ class _LLMNamespace:
         self._by_name = {}
         for handle in handles:
             self._by_name[handle.identifier] = handle
-            self._by_name[handle.model_key] = handle
+            self._by_name[handle._model_key] = handle
         self.loaded = list(handles)
 
     def model(self, identifier):

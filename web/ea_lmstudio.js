@@ -306,7 +306,10 @@ function applyModelChoices(models) {
     const dropped = [];
     let nodes = [];
     try {
-        nodes = app.graph?.findNodesByType?.(NODE_CLASS) ?? [];
+        // findNodesByType searches one graph; the root's `subgraphs` map holds
+        // every subgraph definition, nested ones included.
+        const graphs = [app.graph, ...(app.graph?.subgraphs?.values() ?? [])];
+        nodes = graphs.flatMap((g) => g?.findNodesByType?.(NODE_CLASS) ?? []);
     } catch {
         nodes = [];
     }

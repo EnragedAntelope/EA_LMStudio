@@ -198,8 +198,12 @@ def extract_reasoning_custom(text: str, open_tag: str, close_tag: str) -> Tuple[
     Returns:
         Tuple of (response_without_reasoning, reasoning_content)
     """
-    if not open_tag or open_tag not in text:
+    if not open_tag:
         return text, ""
+    if open_tag not in text:
+        # Chat templates that prefill the opening tag leave only the closing one.
+        reasoning, sep, answer = text.partition(close_tag) if close_tag else (text, "", "")
+        return (answer.strip(), reasoning.strip()) if sep else (text, "")
 
     reasoning_parts = []
     response_text = text
