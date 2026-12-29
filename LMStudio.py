@@ -368,7 +368,7 @@ class EALMStudio:
                 # --- Reasoning extraction ---
                 "reasoning_mode": (REASONING_MODE_OPTIONS, {
                     "default": "Auto-detect (recommended)",
-                    "tooltip": "How to split thinking from the final answer. When LM Studio's own Reasoning Parsing is configured for the model, its tagging is used directly and this setting is not needed. Otherwise Auto-detect handles DeepSeek, Qwen, QwQ, GLM, GPT-OSS and similar tag formats. Models don't always think for simple queries."
+                    "tooltip": "How to split thinking from the final answer. When LM Studio's own Reasoning Parsing is configured for the model, its tagging is used first. Auto-detect handles the formats of DeepSeek, Qwen, GLM, GPT-OSS, Mistral, Gemma 4 and others, and also cleans up what LM Studio's parser leaves behind. Models don't always think for simple queries."
                 }),
                 "custom_open_tag": ("STRING", {
                     "default": "<think>",
@@ -1195,29 +1195,44 @@ class EALMStudio:
             troubleshooting_lines.append(
                 "[INFO] Reasoning separated by LM Studio's own parser (reasoning_type fragments)"
             )
-            # plain_content is the same text minus the reasoning; prefer it. Cut
-            # off mid-thought there is no answer, and handing raw thinking to the
-            # next node as one is wrong (the tag path returns "" here too). A model
-            # that finished may have put its answer in the reasoning channel, so
-            # only then fall back to the full content.
-            answer = plain_content.strip()
+            # plain_content is the same text minus the reasoning; prefer it. LM
+            # Studio splits off one block only, so further blocks and leaked
+            # markers are still in there. Cut off mid-thought there is no answer,
+            # and handing raw thinking to the next node as one is wrong (the tag
+            # path returns "" here too). A model that finished may have put its
+            # answer in the reasoning channel, so only then repeat the reasoning
+            # (not response_text, which still carries the raw tags).
+            answer, reasoning = plain_content.strip(), native_reasoning.strip()
+            if reasoning_mode == "Auto-detect (recommended)":
+                answer, leaked, detected_pattern = extract_reasoning_auto(answer)
+                if detected_pattern:
+                    troubleshooting_lines.append(
+                        f"[INFO] Also removed thinking left in the answer: {detected_pattern}"
+                    )
+                if leaked:
+                    reasoning += "\n---\n" + leaked
             if not answer and truncated:
                 troubleshooting_lines.append(
                     "[WARNING] Generation stopped while the model was still thinking, so the "
                     "response is empty. If the stop reason is max tokens, raise max_tokens."
                 )
             elif not answer:
-                answer = response_text.strip()
+                answer = reasoning
                 troubleshooting_lines.append(
                     "[WARNING] The model produced reasoning but no answer, so the response "
                     "repeats the reasoning."
                 )
-            return answer, native_reasoning.strip()
+            return answer, reasoning
 
         if reasoning_mode == "Auto-detect (recommended)":
             final_response, reasoning, detected_pattern = extract_reasoning_auto(response_text)
             if detected_pattern:
                 troubleshooting_lines.append(f"[INFO] Auto-detected reasoning format: {detected_pattern}")
+                if reasoning and not final_response:
+                    troubleshooting_lines.append(
+                        "[WARNING] The model never got past thinking, so the response is empty. "
+                        "If the stop reason is max tokens, raise max_tokens."
+                    )
             elif looks_like_leaked_thinking(response_text):
                 # The model thought, but in a tagless plain-text format that
                 # neither LM Studio's parser nor our tag-based extractor caught,
