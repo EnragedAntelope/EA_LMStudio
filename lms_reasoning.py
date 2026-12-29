@@ -17,13 +17,12 @@ _THINK = r"(?:seed:|mm:|ifm\|)?think(?:ing|_fast|_faster)?(?::[^\s>]+)?"
 
 
 def _format(opening: str, closing: str, start_only: bool = False):
-    """Compile one format: (start_only, open, close, run of closes, whole block)."""
+    """Compile one format: (start_only, open, close, whole block)."""
     def rx(pattern):
         return re.compile(pattern, re.IGNORECASE | re.DOTALL)
 
     block = f"(?:{opening})(.*?)(?:{closing})"
-    return (start_only, rx(opening), rx(closing), rx(rf"(?:{closing}|\s)+"),
-            rx(rf"\A{block}" if start_only else block))
+    return start_only, rx(opening), rx(closing), rx(rf"\A{block}" if start_only else block)
 
 
 # Shared with comfyui-ea-llm (split_thinking), whose list follows the reasoning
@@ -141,43 +140,38 @@ def extract_reasoning_auto(text: str) -> Tuple[str, str, Optional[str]]:
     if messages := _split_messages(body):
         body, thoughts, detected = messages
 
-    for start_only, opening, closing, closings, block in _FORMATS:
+    for start_only, opening, closing, block in _FORMATS:
         if start_only and detected:
             continue  # the thinking is out already, so these tags are the answer's own
-        blocks = []
-        last = None
-        for last in closing.finditer(body):
-            pass
-        if last:
+        if closers := list(closing.finditer(body)):
             # Search only up to the last closing tag: every opening tag after it
             # would scan to the end of the text for nothing.
-            head, tail = body[:last.end()], body[last.end():]
+            last = closers[-1].end()
+            head, tail = body[:last], body[last:]
             if blocks := block.findall(head):
                 detected = detected or opening.search(head).group()
                 thoughts += blocks
                 body = (block.sub("", head) + tail).strip()
-
-        end = closing.search(body) if last else None
-        if end and not opening.search(body, 0, end.start()):
-            # A closing tag on its own: the chat template had already opened the
-            # block, or the model nested or repeated its tags.
-            before, after = body[:end.start()].strip(), body[end.end():].strip()
-            if after or not blocks:
-                thoughts.append(before)
-                body = after
-                label = "missing open tag" if after else "missing open tag, response truncated"
-                detected = detected or f"{end.group()} ({label})"
-            else:
-                body = before  # a stray closing tag after the answer
-            # The same tag again, straight after the first or at the very end.
-            if strays := closings.match(body):
-                body = body[strays.end():]
-            if (stray := closing.search(body)) and not body[stray.end():].strip():
-                body = body[:stray.start()].rstrip()
+            # Closing tags on their own: the chat template had already opened the
+            # block, or the model nested or repeated its tags. One after an
+            # opening tag that is still there belongs to the answer.
+            still_open = opening.search(body)
+            closers = list(closing.finditer(body, 0, still_open.start() if still_open else len(body)))
+        if closers:
+            tag = closers[0].group()
+            stop = len(body)
+            while closers and not body[closers[-1].end():stop].strip():
+                stop = closers.pop().start()  # repeated after the answer, so it means nothing
+            # Everything before the last one left is thinking.
+            cut = closers[-1].end() if closers else 0 if detected else stop
+            thoughts += closing.split(body[:cut])
+            body = body[cut:stop].strip()
+            label = "missing open tag" if body else "missing open tag, response truncated"
+            detected = detected or f"{tag} ({label})"
 
         # Never closed: the model ran out of tokens mid-thought. Passing it on
         # would hand raw thinking to the next node as the answer.
-        if start := opening.match(body):
+        if (start := opening.match(body)) and not closing.search(body, start.end()):
             thoughts.append(body[start.end():])
             body = ""
             detected = detected or f"{start.group()} (no close tag, response truncated)"

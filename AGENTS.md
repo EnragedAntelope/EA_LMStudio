@@ -10,10 +10,10 @@ inside the node.
 
 _Last verified: 2026-12-28_
 
-- **Status:** main is v2.4.5 (audit: the reasoning split knows the formats of
-  comfyui-ea-llm plus OpenThinker and Apriel, handles nested and repeated
-  tags, leaves XML answers alone, and also cleans what LM Studio's own parser
-  leaves in the answer). Published to the Comfy
+- **Status:** v2.4.6 (reasoning
+  split: closing tags repeated after the answer are dropped, everything before
+  the last other one is thinking, and XML answers survive after
+  `<reasoning>`). Published to the Comfy
   Registry from `main` on every `pyproject.toml` version change.
 - **Works:** model discovery + refresh (background-thread startup fetch, a
   live refresh API route with a same-origin guard, and a GET status route
@@ -32,7 +32,12 @@ _Last verified: 2026-12-28_
 - **In progress:** the CI `audit` job is red for CVE-2026-137940 in Pillow
   13.0.0 (the node never uses the affected ImageMath). Raise the floor when
   13.1.0 is out, due 2027-01-02.
-- **Known gaps:** uploaded image/file handles cannot be deleted through the
+- **Known gaps:** after LM Studio's own reasoning split,
+  `extract_reasoning_auto` is not told that the thinking is already out, so an
+  answer starting with `<reason>` loses that field and `fox</think>` counts as
+  thinking (comfyui-ea-llm solves this with `already_split`); `</think:`
+  repeated thousands of times takes quadratic time in the `_THINK` pattern;
+  uploaded image/file handles cannot be deleted through the
   SDK (`FileHandle` has no delete in 1.5.0 - LM Studio retains uploads until
   its own cleanup); tool/function calling (`.act()`), GBNF grammars and
   load-time `seed` are supported by the SDK and not exposed; the SDK's load

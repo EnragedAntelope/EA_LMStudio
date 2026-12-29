@@ -209,6 +209,16 @@ def test_nested_blocks_do_not_leak():
     assert "c" in reasoning
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("<think>hmm</think>fox</think></think>", ("fox", "hmm", "<think>")),
+    ("hmm</think>fox</think></think>", ("fox", "hmm", "</think> (missing open tag)")),
+    ("hmm</think>more</think>fox", ("fox", "hmm\n---\nmore", "</think> (missing open tag)")),
+    ("hmm</think></think>", ("", "hmm", "</think> (missing open tag, response truncated)")),
+])
+def test_only_text_after_the_last_real_closing_tag_is_the_answer(text, expected):
+    assert extract_reasoning_auto(text) == expected
+
+
 @pytest.mark.parametrize("text", [
     "a red fox", "  spaced out \n", '{"reason": "it is a fox"}', "A final analysis of the fox",
     "<answer>fox</answer>", "<item><reason>red</reason></item>", "Here is my response: a fox",
@@ -219,9 +229,13 @@ def test_ordinary_answers_are_left_alone(text):
     assert extract_reasoning_auto(text) == (text, "", None)
 
 
-def test_xml_answer_after_thinking_keeps_its_own_tags():
+@pytest.mark.parametrize("thinking, pattern", [
+    ("<think>hmm</think>", "<think>"), ("<reasoning>hmm</reasoning>", "<reasoning>"),
+    ("hmm</reasoning>", "</reasoning> (missing open tag)"),
+])
+def test_xml_answer_after_thinking_keeps_its_own_tags(thinking, pattern):
     answer = "<reason>red</reason><score>5</score>"
-    assert extract_reasoning_auto("<think>hmm</think>" + answer) == (answer, "hmm", "<think>")
+    assert extract_reasoning_auto(thinking + answer) == (answer, "hmm", pattern)
 
 
 @pytest.mark.parametrize("text", [
