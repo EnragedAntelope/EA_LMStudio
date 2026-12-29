@@ -252,8 +252,8 @@ N = 100_000  # about max_tokens' upper limit
 @pytest.mark.parametrize("text", [
     "<think>a</think>" + "<think>" * N, "[THINK]a[/THINK]b" + "[THINK]" * N, "<think>" * N, "x" + "</think>" * N,
     "<|end|>" * N + "x", "x" + "<|end|>" * N, "to=self " * N, "<|message|>" * N, "<|channel|>" * N,
-    "<|message|><|channel|>" + "a" * N, "[/THINK]" + " " * N + "x",
-], ids=range(11))
+    "<|message|><|channel|>" + "a" * N, "[/THINK]" + " " * N + "x", "</think:" * N, "a</think>" + "<think:" * N,
+], ids=range(13))
 def test_a_model_stuck_in_a_loop_cannot_hang_comfyui(text):
     started = time.monotonic()
     extract_reasoning_auto(text)

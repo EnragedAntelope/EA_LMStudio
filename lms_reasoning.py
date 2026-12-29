@@ -13,7 +13,8 @@ from typing import List, Optional, Tuple
 _JOINER = "\n---\n"
 
 # Seed, MiniMax, K2 and Hunyuan put a prefix or suffix on the usual tag name.
-_THINK = r"(?:seed:|mm:|ifm\|)?think(?:ing|_fast|_faster)?(?::[^\s>]+)?"
+# The suffix stops at "<", or a model repeating "</think:" takes quadratic time.
+_THINK = r"(?:seed:|mm:|ifm\|)?think(?:ing|_fast|_faster)?(?::[^\s<>]+)?"
 
 
 def _format(opening: str, closing: str, start_only: bool = False):
@@ -122,12 +123,13 @@ def _split_messages(text: str) -> Optional[Tuple[str, List[str], str]]:
     return None
 
 
-def extract_reasoning_auto(text: str) -> Tuple[str, str, Optional[str]]:
+def extract_reasoning_auto(text: str, already_split: bool = False) -> Tuple[str, str, Optional[str]]:
     """
     Auto-detect and extract reasoning in any of the known formats.
 
     Args:
         text: Full response text
+        already_split: LM Studio took the thinking out itself, so only leftovers can be in the text
 
     Returns:
         Tuple of (response_without_reasoning, reasoning_content, detected_pattern)
@@ -141,7 +143,7 @@ def extract_reasoning_auto(text: str) -> Tuple[str, str, Optional[str]]:
         body, thoughts, detected = messages
 
     for start_only, opening, closing, block in _FORMATS:
-        if start_only and detected:
+        if start_only and (already_split or detected):
             continue  # the thinking is out already, so these tags are the answer's own
         if closers := list(closing.finditer(body)):
             # Search only up to the last closing tag: every opening tag after it
@@ -163,7 +165,7 @@ def extract_reasoning_auto(text: str) -> Tuple[str, str, Optional[str]]:
             while closers and not body[closers[-1].end():stop].strip():
                 stop = closers.pop().start()  # repeated after the answer, so it means nothing
             # Everything before the last one left is thinking.
-            cut = closers[-1].end() if closers else 0 if detected else stop
+            cut = closers[-1].end() if closers else 0 if already_split or detected else stop
             thoughts += closing.split(body[:cut])
             body = body[cut:stop].strip()
             label = "missing open tag" if body else "missing open tag, response truncated"

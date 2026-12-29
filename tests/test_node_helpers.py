@@ -6,6 +6,8 @@ Studio server is listening. The helpers exercised here never touch either.
 """
 import importlib
 
+import pytest
+
 # Synthetic package registered by conftest.py (pytest's importlib mode means
 # conftest itself is not importable by name, so the name is repeated here).
 NODE_PACKAGE = "ea_lmstudio_under_test"
@@ -142,6 +144,18 @@ def test_thinking_left_behind_by_the_native_parser_is_removed():
     )
     assert (answer, reasoning) == ("fox", "a\n---\nb")
     assert any("Also removed thinking" in line for line in lines)
+
+
+@pytest.mark.parametrize("plain, expected", [
+    ("<reason>red</reason><score>5</score>", ("<reason>red</reason><score>5</score>", "hmm")),
+    ("<reason>red", ("<reason>red", "hmm")),
+    ("fox</think>", ("fox", "hmm")),
+    ("more</think>fox</think>", ("fox", "hmm\n---\nmore")),
+])
+def test_answer_survives_when_lm_studio_split_the_thinking(plain, expected):
+    assert EALMStudio._split_reasoning(
+        "<think>hmm</think>" + plain, "hmm", plain, "Auto-detect (recommended)", "<think>", "</think>", [],
+    ) == expected
 
 
 def test_auto_detect_warns_when_only_thinking_came_back():
