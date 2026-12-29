@@ -10,10 +10,10 @@ inside the node.
 
 _Last verified: 2026-12-28_
 
-- **Status:** main is v2.4.5 (audit: the reasoning split knows the formats of
-  comfyui-ea-llm plus OpenThinker and Apriel, handles nested and repeated
-  tags, leaves XML answers alone, and also cleans what LM Studio's own parser
-  leaves in the answer). Published to the Comfy
+- **Status:** main is v2.4.6 (reasoning
+  split: closing tags repeated after the answer are dropped, everything before
+  the last other one is thinking, and XML answers survive after `<reasoning>`
+  or LM Studio's own split). Published to the Comfy
   Registry from `main` on every `pyproject.toml` version change.
 - **Works:** model discovery + refresh (background-thread startup fetch, a
   live refresh API route with a same-origin guard, and a GET status route

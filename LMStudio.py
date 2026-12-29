@@ -1204,7 +1204,7 @@ class EALMStudio:
             # (not response_text, which still carries the raw tags).
             answer, reasoning = plain_content.strip(), native_reasoning.strip()
             if reasoning_mode == "Auto-detect (recommended)":
-                answer, leaked, detected_pattern = extract_reasoning_auto(answer)
+                answer, leaked, detected_pattern = extract_reasoning_auto(answer, already_split=True)
                 if detected_pattern:
                     troubleshooting_lines.append(
                         f"[INFO] Also removed thinking left in the answer: {detected_pattern}"
