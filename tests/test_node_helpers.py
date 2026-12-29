@@ -125,13 +125,33 @@ def test_native_reasoning_wins_over_regex():
     assert any("LM Studio's own parser" in line for line in log)
 
 
-def test_native_reasoning_falls_back_when_no_plain_fragments():
+def test_native_reasoning_repeated_as_the_answer_has_no_raw_tags():
+    """result.content includes the delimiter fragments; the response must not."""
     answer, reasoning = EALMStudio._split_reasoning(
-        "only content here", "thinking", "", "Auto-detect (recommended)",
+        "<think>thinking</think>", "thinking", "", "Auto-detect (recommended)",
         "<think>", "</think>", [],
     )
-    assert answer == "only content here"
-    assert reasoning == "thinking"
+    assert (answer, reasoning) == ("thinking", "thinking")
+
+
+def test_thinking_left_behind_by_the_native_parser_is_removed():
+    lines = []
+    answer, reasoning = EALMStudio._split_reasoning(
+        "<think>a</think><think>b</think>fox", "a", "<think>b</think>fox",
+        "Auto-detect (recommended)", "<think>", "</think>", lines,
+    )
+    assert (answer, reasoning) == ("fox", "a\n---\nb")
+    assert any("Also removed thinking" in line for line in lines)
+
+
+def test_auto_detect_warns_when_only_thinking_came_back():
+    lines = []
+    answer, _ = EALMStudio._split_reasoning(
+        "<think>hmm", "", "<think>hmm", "Auto-detect (recommended)", "<think>", "</think>", lines,
+        truncated=True,
+    )
+    assert answer == ""
+    assert any("never got past thinking" in line for line in lines)
 
 
 def test_native_reasoning_cut_off_mid_thought_gives_an_empty_response():

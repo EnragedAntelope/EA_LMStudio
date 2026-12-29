@@ -8,19 +8,18 @@ inside the node.
 
 ## Current state
 
-_Last verified: 2026-12-24_
+_Last verified: 2026-12-28_
 
-- **Status:** main is v2.4.4 (audit: unload repeats when LM Studio frees another
-  instance of the same model; the serving-identifier hint fires on real SDK
-  handles; model refresh reaches nodes inside subgraphs; output cut off
-  mid-thought gives an empty response on the native reasoning path too;
-  `https://` hosts warn that traffic is unencrypted). Published to the Comfy
+- **Status:** main is v2.4.5 (audit: the reasoning split knows the formats of
+  comfyui-ea-llm plus OpenThinker and Apriel, handles nested and repeated
+  tags, leaves XML answers alone, and also cleans what LM Studio's own parser
+  leaves in the answer). Published to the Comfy
   Registry from `main` on every `pyproject.toml` version change.
 - **Works:** model discovery + refresh (background-thread startup fetch, a
   live refresh API route with a same-origin guard, and a GET status route
   the frontend uses to warn when LM Studio was unreachable at startup),
   text generation, multi-image VLM input, reasoning extraction (LM Studio's
-  own split, with tag-regex fallback), structured JSON output, stop strings,
+  own split, then the format list in `lms_reasoning.py`), structured JSON output, stop strings,
   context-overflow policy, speculative decoding with acceptance stats,
   cancellable streaming (including during prompt processing, via the SDK's
   `on_prompt_processing_progress` callback; model load is not cancellable)
@@ -30,7 +29,9 @@ _Last verified: 2026-12-24_
   through, silent migration of workflows saved by 1.x and 2.0-2.3, and an optional
   `api_token` for authenticated servers (config file or env; REST always,
   SDK generation needs lmstudio>=1.6).
-- **In progress:** nothing outstanding.
+- **In progress:** the CI `audit` job is red for CVE-2026-137940 in Pillow
+  13.0.0 (the node never uses the affected ImageMath). Raise the floor when
+  13.1.0 is out, due 2027-01-02.
 - **Known gaps:** uploaded image/file handles cannot be deleted through the
   SDK (`FileHandle` has no delete in 1.5.0 - LM Studio retains uploads until
   its own cleanup); tool/function calling (`.act()`), GBNF grammars and
@@ -100,7 +101,7 @@ stub `comfy.model_management` / `comfy.utils` — the node only needs
 |------|----------------|
 | `LMStudio.py` | The node: INPUT_TYPES, streaming, diagnostics, reasoning split |
 | `lms_params.py` | Pure widget-string → SDK-value helpers (stop strings, schema, fences) |
-| `lms_reasoning.py` | Tag/harmony reasoning regexes (fallback path) |
+| `lms_reasoning.py` | Reasoning formats and the auto/custom split |
 | `lms_image.py` | ComfyUI IMAGE tensor → JPEG-safe PIL |
 | `lms_unload.py` | Match loaded instances, unload, wait for LM Studio to confirm |
 | `model_fetcher.py` | `/v1/models` discovery, validation, cache |
@@ -233,6 +234,16 @@ reasoning split; it cannot change the order the model *decided* fields in.
 lists an MTP/draft head beside its main model with quantization `?` (arch
 e.g. `gemma4-assistant`); `/api/v1/models` omits it entirely. It fails
 `validate_model_identifier` and is reported as normal, not as a problem.
+
+**The reasoning split runs even after LM Studio's own parser fired.** That
+parser splits off one block, so harmony markers and further blocks can stay in
+the "answer" fragments. The format list is shared with comfyui-ea-llm
+(`split_thinking`): a new format belongs in both. Tags that are ordinary words
+(`<reason>`, `<reasoning>`, `<thought>`) count only at the very start of the
+output, and not at all once other thinking was found, or XML answers lose
+fields. Keep the looping-model speed test: models do get stuck repeating one
+tag until max_tokens, and a careless regex then hangs ComfyUI. Also,
+`result.content` includes the raw delimiter tags; the fragments do not.
 
 **`{"type": "json"}` without a schema does not constrain decoding.** Models
 routinely answer with a ```` ```json ```` fence. Only `jsonSchema` constrains the

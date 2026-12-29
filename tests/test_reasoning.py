@@ -1,8 +1,11 @@
 """Tests for lms_reasoning: reasoning/thinking extraction."""
+import time
+
+import pytest
+
 from lms_reasoning import (
     extract_reasoning_auto,
     extract_reasoning_custom,
-    extract_reasoning_gpt_oss,
     looks_like_leaked_thinking,
 )
 
@@ -75,7 +78,7 @@ def test_harmony_full():
 
 
 def test_harmony_analysis_only():
-    resp, reasoning, pattern = extract_reasoning_gpt_oss(
+    resp, reasoning, pattern = extract_reasoning_auto(
         "<|channel|>analysis<|message|>thinking only"
     )
     assert reasoning == "thinking only"
@@ -83,23 +86,19 @@ def test_harmony_analysis_only():
 
 
 def test_harmony_stray_terminator():
-    resp, reasoning, pattern = extract_reasoning_gpt_oss("some reasoning<|end|>the answer")
+    resp, reasoning, pattern = extract_reasoning_auto("some reasoning<|end|>the answer")
     assert resp == "the answer"
     assert reasoning == "some reasoning"
-    assert pattern == "<|end|> (stray terminator)"
+    assert pattern == "<|end|> (missing open tag)"
 
 
 def test_harmony_stripped_special_tokens():
-    resp, reasoning, pattern = extract_reasoning_gpt_oss(
+    resp, reasoning, pattern = extract_reasoning_auto(
         "analysisUser wants a cat.assistantfinalHere is a cat."
     )
     assert resp == "Here is a cat."
     assert reasoning == "User wants a cat."
     assert pattern == "analysis...assistantfinal (stripped special tokens)"
-
-
-def test_harmony_returns_none_without_markers():
-    assert extract_reasoning_gpt_oss("plain text, no harmony") is None
 
 
 # --- Custom tag extraction ----------------------------------------------
@@ -171,3 +170,77 @@ def test_unclosed_open_tag_is_reasoning_not_response():
 def test_open_tag_mid_answer_without_close_is_left_alone():
     text = "Use the <think> tag to mark reasoning."
     assert extract_reasoning_auto(text) == (text, "", None)
+
+
+# --- Formats shared with comfyui-ea-llm ---------------------------------
+
+HARMONY = "<|channel|>analysis<|message|>hmm<|end|><|start|>assistant<|channel|>final<|message|>fox"
+
+
+@pytest.mark.parametrize("text", [
+    "<think>hmm</think>fox", "hmm</think>\n\nfox", "<THINK>hmm</THINK>fox", "<thought>hmm</thought>fox",
+    "<seed:think>hmm</seed:think>fox", "<mm:think>hmm</mm:think>fox", "<ifm|think_fast>hmm</ifm|think_fast>fox",
+    "<think:x1>hmm</think:x1>fox", "[THINK]hmm[/THINK]fox", "hmm[/THINK]fox", "hmm</reasoning>fox",
+    "<|channel>thought\nhmm<channel|>fox<turn|>", "thought\nhmm<channel|>fox",
+    "<|START_THINKING|>hmm<|END_THINKING|><|START_RESPONSE|>fox<|END_RESPONSE|>",
+    "<|begin_of_thought|>hmm<|end_of_thought|>\n<|begin_of_solution|>fox<|end_of_solution|>",
+    "\u25c1think\u25b7hmm\u25c1/think\u25b7fox",
+    "<|open|>think<|sep|>hmm<|close|>think<|sep|><|open|>response<|sep|>fox<|close|>response<|sep|>",
+    "hmm\n[BEGIN FINAL RESPONSE]\nfox\n[END FINAL RESPONSE]",
+    "<think>\nhmm\n</think>\n<answer>\nfox\n</answer>", "<think>hmm</think><response>fox</response>",
+    "<think>hmm</think><|begin_of_box|>fox<|end_of_box|>",
+    "Here's my thought process: hmm Here is my response: fox",
+    HARMONY, HARMONY + "<|return|>", "<|start|>assistant" + HARMONY, HARMONY.replace("<|end|>", ""),
+    "hmm<|end|><|start|>assistant<|channel|>final<|message|>fox", "hmm<|end|>fox<|return|>",
+    "to=self<|message|>hmm<|eom|><|start|>assistant to=user<|message|>fox<|eot|>",
+    # Closing tags the model repeated.
+    "<think>hmm</think>\n</think>\nfox", "hmm</think></think>fox", "hmm</think>fox</think>",
+    "<think>hmm</think>fox</think>", "<think>hmm</think>fox<|im_end|>\n",
+])
+def test_every_known_thinking_format_is_split(text):
+    response, reasoning, pattern = extract_reasoning_auto(text)
+    assert (response, reasoning) == ("fox", "hmm")
+    assert pattern
+
+
+def test_nested_blocks_do_not_leak():
+    response, reasoning, _ = extract_reasoning_auto("<think>a<think>b</think>c</think>fox")
+    assert response == "fox"
+    assert "c" in reasoning
+
+
+@pytest.mark.parametrize("text", [
+    "a red fox", "  spaced out \n", '{"reason": "it is a fox"}', "A final analysis of the fox",
+    "<answer>fox</answer>", "<item><reason>red</reason></item>", "Here is my response: a fox",
+    "Here are my reasoning steps: first, a fox", "Here's my thought process: a fox is red",
+    "<response><thought>x</thought></response>", "Write to=self in the header", "1 < 2 and [THINK] big",
+])
+def test_ordinary_answers_are_left_alone(text):
+    assert extract_reasoning_auto(text) == (text, "", None)
+
+
+def test_xml_answer_after_thinking_keeps_its_own_tags():
+    answer = "<reason>red</reason><score>5</score>"
+    assert extract_reasoning_auto("<think>hmm</think>" + answer) == (answer, "hmm", "<think>")
+
+
+@pytest.mark.parametrize("text", [
+    "<think>hmm", "[THINK]hmm", "<|channel>thought\nhmm", "<|channel|>analysis<|message|>hmm", "<reasoning>hmm",
+    "to=self<|message|>hmm", "hmm</think>",
+])
+def test_cut_off_thoughts_are_never_the_answer(text):
+    assert extract_reasoning_auto(text)[:2] == ("", "hmm")
+
+
+N = 100_000  # about max_tokens' upper limit
+
+
+@pytest.mark.parametrize("text", [
+    "<think>a</think>" + "<think>" * N, "[THINK]a[/THINK]b" + "[THINK]" * N, "<think>" * N, "x" + "</think>" * N,
+    "<|end|>" * N + "x", "x" + "<|end|>" * N, "to=self " * N, "<|message|>" * N, "<|channel|>" * N,
+    "<|message|><|channel|>" + "a" * N, "[/THINK]" + " " * N + "x",
+], ids=range(11))
+def test_a_model_stuck_in_a_loop_cannot_hang_comfyui(text):
+    started = time.monotonic()
+    extract_reasoning_auto(text)
+    assert time.monotonic() - started < 3

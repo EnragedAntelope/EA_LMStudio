@@ -14,7 +14,7 @@ _Vision: captioning an image with a VLM into schema-constrained JSON that downst
 
 - **Auto Model Discovery** - Models populate automatically from LM Studio at startup
 - **Vision Support** - Up to 4 image inputs with smart auto-resize to prevent OOM
-- **Reasoning Extraction** - Uses LM Studio's own reasoning split when the model has Reasoning Parsing configured, and falls back to tag detection (DeepSeek R1, Qwen3, QwQ, GLM, GPT-OSS "harmony" channels, and similar) when it does not
+- **Reasoning Extraction** - Uses LM Studio's own reasoning split when the model has Reasoning Parsing configured, then removes any thinking that is left (DeepSeek, Qwen, GLM, GPT-OSS "harmony" channels, Mistral, Gemma 4, Cohere, Kimi, Granite, Apriel and similar)
 - **Structured JSON Output** - Constrain decoding to a JSON Schema so downstream nodes can parse the response
 - **Cancellable & Streamed** - ComfyUI's cancel button really stops a runaway generation, including while LM Studio is still reading a long prompt (only the model load itself cannot be interrupted), and the queue progress bar tracks tokens instead of the node looking frozen. If the connection to LM Studio dies mid-generation, everything received so far is returned instead of discarded
 - **In-Node Response Preview** - The generated text appears inside the node; no extra preview node required
