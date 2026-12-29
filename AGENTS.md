@@ -10,7 +10,7 @@ inside the node.
 
 _Last verified: 2026-12-28_
 
-- **Status:** v2.4.6 (reasoning
+- **Status:** main is v2.4.6 (reasoning
   split: closing tags repeated after the answer are dropped, everything before
   the last other one is thinking, and XML answers survive after `<reasoning>`
   or LM Studio's own split). Published to the Comfy
